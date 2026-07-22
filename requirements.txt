@@ -1,0 +1,14 @@
+fastapi
+uvicorn
+sqlalchemy
+asyncpg
+psycopg2-binary
+fastapi-users[sqlalchemy]
+python-dotenv
+python-multipart
+imagekitio
+streamlit
+requests
+python-jose[cryptography]
+passlib[bcrypt]
+email-validator
