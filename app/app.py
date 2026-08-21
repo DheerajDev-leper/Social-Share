@@ -105,9 +105,9 @@ async def upload_file(
         raise
     except SQLAlchemyError as e:
         await session.rollback()
-        raise HTTPException(status_code=500, detail=f"Database error: {e}")
+        raise HTTPException(status_code=500, detail="Internal server error")
     except Exception as e:
-        raise HTTPException(status_code=502, detail=f"Upload failed: {e}")
+        raise HTTPException(status_code=502, detail="Internal server error")
     finally:
         if temp_file_path and os.path.exists(temp_file_path):
             os.unlink(temp_file_path)
