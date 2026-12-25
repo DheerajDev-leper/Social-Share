@@ -42,6 +42,7 @@ class Post(Base):
     user_id = Column(UUID(as_uuid=True), ForeignKey("user.id"), nullable=False)
     caption = Column(Text)
     url = Column(String, nullable=False)
+    file_id = Column(String, nullable=True)
     file_type = Column(String, nullable=False)
     file_name = Column(String, nullable=False)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
@@ -56,6 +57,9 @@ async_session_maker = async_sessionmaker(engine, expire_on_commit=False)
 async def create_db_and_tables():
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        await conn.exec_driver_sql(
+            "ALTER TABLE posts ADD COLUMN IF NOT EXISTS file_id VARCHAR"
+        )
 
 
 async def get_async_session() -> AsyncGenerator[AsyncSession, None]:

@@ -88,7 +88,8 @@ IMAGEKIT_PRIVATE_KEY=your_private_key
 
 IMAGEKIT_PUBLIC_KEY=your_public_key
 
-IMAGEKIT_URL_ENDPOINT=https://ik.imagekit.io/your_imagekit_id
+IMAGEKIT_URL=https://ik.imagekit.io/your_imagekit_id
+API_BASE_URL=http://localhost:8000
 ```
 
 ---

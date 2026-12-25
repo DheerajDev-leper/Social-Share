@@ -14,7 +14,7 @@ missing = [
     name
     for name, value in [
         ("IMAGEKIT_PRIVATE_KEY", IMAGEKIT_PRIVATE_KEY),
-        ("IMAGEKIT_URL_ENDPOINT", URL_ENDPOINT),
+        ("IMAGEKIT_URL", URL_ENDPOINT),
     ]
     if not value
 ]
@@ -24,4 +24,7 @@ if missing:
         "Add them to your .env file."
     )
 
-imagekit = ImageKit(private_key=IMAGEKIT_PRIVATE_KEY)
+imagekit = ImageKit(
+    private_key=IMAGEKIT_PRIVATE_KEY,
+    base_url=os.getenv("IMAGEKIT_API_BASE_URL") or None,
+)

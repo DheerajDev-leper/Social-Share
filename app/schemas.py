@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from fastapi_users import schemas
 
 
@@ -15,14 +15,14 @@ class PostResponse(BaseModel):
     user_id: uuid.UUID
     caption: Optional[str] = None
     url: str
+    file_id: Optional[str] = None
     file_type: str
     file_name: str
     created_at: datetime
     is_owner: Optional[bool] = None
     email: Optional[str] = None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class FeedResponse(BaseModel):

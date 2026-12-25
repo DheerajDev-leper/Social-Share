@@ -2,11 +2,13 @@ import streamlit as st
 import requests
 import base64
 import urllib.parse
+import html
+import os
 
 # ----------------------------------------------------------------------------
 # Config
 # ----------------------------------------------------------------------------
-API_BASE_URL = "http://localhost:8000"  # TODO: move to env var / st.secrets for prod
+API_BASE_URL = os.getenv("API_BASE_URL", "http://localhost:8000").rstrip("/")
 REQUEST_TIMEOUT = 10  # seconds
 
 st.set_page_config(page_title="Simple Social", page_icon="🚀", layout="wide")
@@ -80,6 +82,13 @@ def initials_for(email: str) -> str:
     return (email or "?").strip()[0].upper()
 
 
+def response_json(response):
+    try:
+        return response.json()
+    except ValueError:
+        return None
+
+
 # ----------------------------------------------------------------------------
 # Pages
 # ----------------------------------------------------------------------------
@@ -107,12 +116,20 @@ def login_page():
         if err:
             st.error(err)
         elif response.status_code == 200:
-            st.session_state.token = response.json()["access_token"]
+            payload = response_json(response)
+            if not isinstance(payload, dict) or not payload.get("access_token"):
+                st.error("Login succeeded but the server returned an invalid response.")
+                return
+            st.session_state.token = payload["access_token"]
             user_response, user_err = api_request("GET", "/users/me", headers=get_headers())
             if user_err:
                 st.error(user_err)
             elif user_response.status_code == 200:
-                st.session_state.user = user_response.json()
+                user = response_json(user_response)
+                if not isinstance(user, dict) or not user.get("email"):
+                    st.error("Logged in, but the profile response was invalid.")
+                    return
+                st.session_state.user = user
                 st.rerun()
             else:
                 st.error("Logged in, but failed to load your profile.")
@@ -130,8 +147,9 @@ def login_page():
             st.success("Account created! Click Login to continue.")
         else:
             try:
-                detail = response.json().get("detail", "Registration failed")
-            except ValueError:
+                payload = response_json(response)
+                detail = payload.get("detail", "Registration failed") if isinstance(payload, dict) else "Registration failed"
+            except (AttributeError, TypeError):
                 detail = "Registration failed"
             st.error(f"Registration failed: {detail}")
 
@@ -218,18 +236,27 @@ def create_transformed_url(original_url, transformation_params, caption=None):
 
 
 def render_post(post):
+    if not isinstance(post, dict) or not post.get("id") or not post.get("url"):
+        st.error("Received an invalid post.")
+        return
+    if post.get("file_type") not in {"image", "video"}:
+        st.error("Received a post with an unsupported media type.")
+        return
+
     with st.container():
         st.markdown('<div class="post-card">', unsafe_allow_html=True)
 
         header_col, delete_col = st.columns([5, 1])
         with header_col:
+            email = str(post.get("email") or "?")
+            safe_email = html.escape(email)
             st.markdown(
                 f"""
                 <div class="post-header">
-                    <div class="avatar">{initials_for(post['email'])}</div>
+                    <div class="avatar">{html.escape(initials_for(email))}</div>
                     <div class="post-meta">
-                        <span class="post-email">{post['email']}</span>
-                        <span class="post-date">{post['created_at'][:10]}</span>
+                        <span class="post-email">{safe_email}</span>
+                        <span class="post-date">{html.escape(str(post.get('created_at', ''))[:10])}</span>
                     </div>
                 </div>
                 """,
@@ -290,7 +317,11 @@ def feed_page():
         st.error("Failed to load feed.")
         return
 
-    posts = response.json()["posts"]
+    payload = response_json(response)
+    if not isinstance(payload, dict) or not isinstance(payload.get("posts"), list):
+        st.error("The server returned an invalid feed response.")
+        return
+    posts = payload["posts"]
 
     if not posts:
         st.markdown(

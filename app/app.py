@@ -5,8 +5,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import SQLAlchemyError
 from contextlib import asynccontextmanager
 from sqlalchemy import select
+from starlette.concurrency import run_in_threadpool
 from app.images import imagekit
-import shutil
+import logging
 import os
 import uuid
 import tempfile
@@ -21,6 +22,8 @@ ALLOWED_CONTENT_TYPES = {
     "video/x-matroska", "video/webm",
 }
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024  # 50 MB
+MAX_CAPTION_LENGTH = 280
+logger = logging.getLogger("social-share")
 
 
 @asynccontextmanager
@@ -44,17 +47,35 @@ async def upload_file(
         user: User = Depends(current_active_user),
         session: AsyncSession = Depends(get_async_session)
 ):
-    if file.content_type not in ALLOWED_CONTENT_TYPES:
-        raise HTTPException(
-            status_code=415,
-            detail=f"Unsupported file type: {file.content_type}",
-        )
-
     temp_file_path = None
     bytes_written = 0
+    uploaded_file_id = None
 
     try:
-        with tempfile.NamedTemporaryFile(delete=False, suffix=os.path.splitext(file.filename)[1]) as temp_file:
+        caption = caption.strip()
+        if len(caption) > MAX_CAPTION_LENGTH:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Caption must be at most {MAX_CAPTION_LENGTH} characters.",
+            )
+
+        if file.content_type not in ALLOWED_CONTENT_TYPES:
+            raise HTTPException(
+                status_code=415,
+                detail=f"Unsupported file type: {file.content_type}",
+            )
+
+        original_name = os.path.basename(file.filename or "upload")
+        safe_name = "".join(
+            char if char.isalnum() or char in "._- " else "_"
+            for char in original_name
+        ).strip() or "upload"
+        safe_name = safe_name[:255]
+        suffix = os.path.splitext(safe_name)[1]
+        if len(suffix) > 16:
+            suffix = ""
+
+        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as temp_file:
             temp_file_path = temp_file.name
             # Copy in chunks so we can enforce the size limit without
             # loading the whole file into memory first.
@@ -67,33 +88,48 @@ async def upload_file(
                     )
                 temp_file.write(chunk)
 
+        if bytes_written == 0:
+            raise HTTPException(status_code=400, detail="The uploaded file is empty.")
+
         with open(temp_file_path, "rb") as f:
-            upload_result = imagekit.files.upload(
+            upload_result = await run_in_threadpool(
+                imagekit.files.upload,
                 file=f,
-                file_name=file.filename,
+                file_name=safe_name,
                 use_unique_file_name=True,
-                tags=["backend-upload"]
+                tags=["backend-upload"],
             )
 
         if not upload_result:
             raise HTTPException(status_code=502, detail="Upload to media host failed.")
 
+        uploaded_file_id = upload_result.file_id
         post = Post(
             user_id=user.id,
             caption=caption,
             url=upload_result.url,
+            file_id=uploaded_file_id,
             file_type="video" if file.content_type.startswith("video/") else "image",
             file_name=upload_result.name
         )
         session.add(post)
-        await session.commit()
-        await session.refresh(post)
+        try:
+            await session.commit()
+            await session.refresh(post)
+        except Exception:
+            await session.rollback()
+            try:
+                await run_in_threadpool(imagekit.files.delete, uploaded_file_id)
+            except Exception:
+                logger.exception("Could not remove media after post persistence failed")
+            raise
 
         return {
             "id": post.id,
             "user_id": post.user_id,
             "caption": post.caption,
             "url": post.url,
+            "file_id": post.file_id,
             "file_type": post.file_type,
             "file_name": post.file_name,
             "created_at": post.created_at,
@@ -103,14 +139,19 @@ async def upload_file(
 
     except HTTPException:
         raise
-    except SQLAlchemyError as e:
+    except SQLAlchemyError:
         await session.rollback()
-        raise HTTPException(status_code=500, detail="Internal server error")
-    except Exception as e:
-        raise HTTPException(status_code=502, detail="Internal server error")
+        logger.exception("Database error while uploading post")
+        raise HTTPException(status_code=500, detail="Could not save the post.")
+    except Exception:
+        logger.exception("Upload failed")
+        raise HTTPException(status_code=502, detail="The upload could not be completed.")
     finally:
         if temp_file_path and os.path.exists(temp_file_path):
-            os.unlink(temp_file_path)
+            try:
+                os.unlink(temp_file_path)
+            except OSError:
+                logger.exception("Could not remove temporary upload file")
         await file.close()
 
 
@@ -124,14 +165,18 @@ async def get_feed(
     # Join Post -> User directly instead of separately fetching every user
     # row and building a lookup dict; this scales far better as the user
     # table grows and avoids loading unrelated user data into memory.
-    result = await session.execute(
-        select(Post, User.email)
-        .join(User, Post.user_id == User.id)
-        .order_by(Post.created_at.desc())
-        .limit(limit)
-        .offset(offset)
-    )
-    rows = result.all()
+    try:
+        result = await session.execute(
+            select(Post, User.email)
+            .join(User, Post.user_id == User.id)
+            .order_by(Post.created_at.desc())
+            .limit(limit)
+            .offset(offset)
+        )
+        rows = result.all()
+    except SQLAlchemyError:
+        logger.exception("Database error while loading feed")
+        raise HTTPException(status_code=500, detail="Could not load the feed.")
 
     posts_data = [
         {
@@ -139,6 +184,7 @@ async def get_feed(
             "user_id": post.user_id,
             "caption": post.caption,
             "url": post.url,
+            "file_id": post.file_id,
             "file_type": post.file_type,
             "file_name": post.file_name,
             "created_at": post.created_at,
@@ -162,8 +208,12 @@ async def delete_post(
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid post id.")
 
-    result = await session.execute(select(Post).where(Post.id == post_uuid))
-    post = result.scalars().first()
+    try:
+        result = await session.execute(select(Post).where(Post.id == post_uuid))
+        post = result.scalars().first()
+    except SQLAlchemyError:
+        logger.exception("Database error while loading post for deletion")
+        raise HTTPException(status_code=500, detail="Could not delete the post.")
 
     if not post:
         raise HTTPException(status_code=404, detail="Post not found")
@@ -174,8 +224,15 @@ async def delete_post(
     try:
         await session.delete(post)
         await session.commit()
-    except SQLAlchemyError as e:
+    except SQLAlchemyError:
         await session.rollback()
-        raise HTTPException(status_code=500, detail=f"Database error: {e}")
+        logger.exception("Database error while deleting post")
+        raise HTTPException(status_code=500, detail="Could not delete the post.")
+
+    if post.file_id:
+        try:
+            await run_in_threadpool(imagekit.files.delete, post.file_id)
+        except Exception:
+            logger.exception("Post deleted, but ImageKit media cleanup failed")
 
     return {"success": True, "message": "Post deleted successfully"}
