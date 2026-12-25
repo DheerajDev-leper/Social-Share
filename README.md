@@ -9,6 +9,7 @@ A full-stack social media application built using **FastAPI**, **Streamlit**, **
 - 🔐 JWT Authentication (FastAPI Users)
 - 👤 User Registration & Login
 - 📸 Upload Images & Videos
+- 📦 Uploads up to 100 MiB
 - ☁️ Cloud Media Storage with ImageKit
 - 📝 Create Posts with Captions
 - 📰 Social Feed
@@ -91,6 +92,10 @@ IMAGEKIT_PUBLIC_KEY=your_public_key
 IMAGEKIT_URL=https://ik.imagekit.io/your_imagekit_id
 API_BASE_URL=http://localhost:8000
 ```
+
+The backend enforces a 100 MiB per-file limit. Streamlit's uploader ceiling is
+configured in `.streamlit/config.toml` to allow for unit differences; the
+backend remains authoritative.
 
 ---
 

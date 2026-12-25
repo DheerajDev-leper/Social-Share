@@ -9,6 +9,7 @@ python-multipart
 imagekitio
 streamlit
 requests
+requests-toolbelt
 python-jose[cryptography]
 passlib[bcrypt]
 email-validator

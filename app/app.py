@@ -21,7 +21,7 @@ ALLOWED_CONTENT_TYPES = {
     "video/mp4", "video/quicktime", "video/x-msvideo",
     "video/x-matroska", "video/webm",
 }
-MAX_UPLOAD_BYTES = 50 * 1024 * 1024  # 50 MB
+MAX_UPLOAD_BYTES = 100 * 1024 * 1024
 MAX_CAPTION_LENGTH = 280
 logger = logging.getLogger("social-share")
 
@@ -84,7 +84,10 @@ async def upload_file(
                 if bytes_written > MAX_UPLOAD_BYTES:
                     raise HTTPException(
                         status_code=413,
-                        detail=f"File too large. Max size is {MAX_UPLOAD_BYTES // (1024 * 1024)}MB.",
+                        detail=(
+                            "File is larger than the 100 MiB upload limit. "
+                            "Choose a smaller file and try again."
+                        ),
                     )
                 temp_file.write(chunk)
 
@@ -169,7 +172,7 @@ async def get_feed(
         result = await session.execute(
             select(Post, User.email)
             .join(User, Post.user_id == User.id)
-            .order_by(Post.created_at.desc())
+            .order_by(Post.created_at.desc(), Post.id.desc())
             .limit(limit)
             .offset(offset)
         )
